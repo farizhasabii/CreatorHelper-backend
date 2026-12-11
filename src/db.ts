@@ -7,10 +7,11 @@ const { Pool } = pg;
 export type DbPool = pg.Pool;
 
 export function createPool(databaseUrl: string): DbPool {
+  const isServerless = process.env.VERCEL === '1';
   return new Pool({
     connectionString: databaseUrl,
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: isServerless ? 3 : 10,
+    idleTimeoutMillis: isServerless ? 10_000 : 30_000,
     connectionTimeoutMillis: 10_000,
   });
 }

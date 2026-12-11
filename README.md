@@ -37,3 +37,9 @@ Node.js + TypeScript (Fastify + PostgreSQL) backend for multi-platform short vid
 ```bash
 npm test
 ```
+
+## Deploy to Vercel (Free Hobby Plan — No Credit Card)
+- Import this repo in Vercel (uses `api/index.ts` + `vercel.json` with 300s Fluid Compute timeout).
+- Set `NODE_ENV=production`, `STORAGE_DRIVER=s3`, `WORKER_ENABLED=false`, `WORKER_CRON_SECRET`, Supabase `DATABASE_URL` + `S3_*`, `TOKEN_ENCRYPTION_KEY`, `FRONTEND_URL`, and `BACKEND_PUBLIC_URL`.
+- Trigger `POST https://<your-backend>.vercel.app/api/v1/worker/run` with header `Authorization: Bearer <WORKER_CRON_SECRET>` every 1–5 minutes using free [cron-job.org](https://cron-job.org) to process queued and scheduled posts.
+

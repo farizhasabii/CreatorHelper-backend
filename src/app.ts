@@ -13,6 +13,7 @@ import { registerOptimizeRoutes } from './routes/optimize.js';
 import { registerPostRoutes } from './routes/posts.js';
 import { registerPresetRoutes } from './routes/presets.js';
 import { registerSettingsRoutes } from './routes/settings.js';
+import { registerWorkerRoutes } from './routes/worker.js';
 import {
   createStorageAdapter,
   type StorageAdapter,
@@ -88,6 +89,7 @@ export async function buildApp(
   await registerSettingsRoutes(app, pool, config);
   await registerPresetRoutes(app, pool, config);
   await registerDraftRoutes(app, pool, config);
+  await registerWorkerRoutes(app, pool, config, storage);
 
   return app;
 }

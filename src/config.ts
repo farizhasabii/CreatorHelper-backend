@@ -64,6 +64,7 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v !== 'false' && v !== '0'),
   WORKER_POLL_MS: z.coerce.number().int().min(500).max(60_000).default(3000),
+  WORKER_CRON_SECRET: optionalNonEmpty,
 });
 
 export interface AppConfig {
@@ -96,6 +97,7 @@ export interface AppConfig {
   s3ForcePathStyle: boolean;
   workerEnabled: boolean;
   workerPollMs: number;
+  workerCronSecret?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -145,5 +147,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     s3ForcePathStyle: d.S3_FORCE_PATH_STYLE,
     workerEnabled: d.WORKER_ENABLED,
     workerPollMs: d.WORKER_POLL_MS,
+    workerCronSecret: d.WORKER_CRON_SECRET,
   };
 }
