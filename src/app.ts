@@ -69,12 +69,20 @@ export async function buildApp(
     return reply.code(statusCode).send({ error: message });
   });
 
-  app.get('/api/v1/health', async (_req, reply) => {
+  app.get('/api/v1/health', async (req, reply) => {
     try {
       await pool.query('SELECT 1');
       return reply.send({ ok: true, db: 'connected' });
-    } catch {
-      return reply.code(503).send({ ok: false, db: 'disconnected' });
+    } catch (err) {
+      req.log.error({ err }, 'Health DB check failed');
+      const code =
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : 'DB_ERROR';
+      return reply.code(503).send({ ok: false, db: 'disconnected', code });
     }
   });
 
