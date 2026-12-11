@@ -1,0 +1,17 @@
+node_modules/
+dist/
+uploads/
+*.log
+*.tsbuildinfo
+
+# Secrets & environment files (never commit!)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+client_secret*.json
+service-account*.json

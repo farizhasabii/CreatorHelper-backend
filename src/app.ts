@@ -1,0 +1,93 @@
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { registerAuthRoutes } from './auth/routes.js';
+import type { AppConfig } from './config.js';
+import type { DbPool } from './db.js';
+import { registerConnectionRoutes } from './routes/connections.js';
+import { registerDraftRoutes } from './routes/drafts.js';
+import { registerInsightsRoutes } from './routes/insights.js';
+import { registerMediaRoutes } from './routes/media.js';
+import { registerOptimizeRoutes } from './routes/optimize.js';
+import { registerPostRoutes } from './routes/posts.js';
+import { registerPresetRoutes } from './routes/presets.js';
+import { registerSettingsRoutes } from './routes/settings.js';
+import {
+  createStorageAdapter,
+  type StorageAdapter,
+} from './storage/storage.js';
+
+export async function buildApp(
+  config: AppConfig,
+  pool: DbPool,
+  storageOverride?: StorageAdapter
+): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger:
+      config.nodeEnv === 'test'
+        ? false
+        : {
+            level: 'info',
+            redact: [
+              'req.headers.cookie',
+              'req.headers.authorization',
+              'res.headers["set-cookie"]',
+            ],
+          },
+    trustProxy: config.nodeEnv === 'production',
+  });
+
+  await app.register(cookie);
+  await app.register(cors, {
+    origin: config.frontendUrl,
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: '1 minute',
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    const statusCode =
+      typeof err === 'object' &&
+      err !== null &&
+      'statusCode' in err &&
+      typeof (err as { statusCode?: unknown }).statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+
+    if (statusCode >= 500) {
+      req.log.error({ err }, 'Unhandled server error');
+      return reply.code(500).send({ error: 'Internal server error' });
+    }
+
+    const message =
+      err instanceof Error && err.message ? err.message : 'Request failed';
+    return reply.code(statusCode).send({ error: message });
+  });
+
+  app.get('/api/v1/health', async (_req, reply) => {
+    try {
+      await pool.query('SELECT 1');
+      return reply.send({ ok: true, db: 'connected' });
+    } catch {
+      return reply.code(503).send({ ok: false, db: 'disconnected' });
+    }
+  });
+
+  const storage = storageOverride ?? createStorageAdapter(config);
+
+  await registerAuthRoutes(app, pool, config);
+  await registerConnectionRoutes(app, pool, config);
+  await registerMediaRoutes(app, pool, config, storage);
+  await registerOptimizeRoutes(app, pool, config);
+  await registerPostRoutes(app, pool, config, storage);
+  await registerInsightsRoutes(app, pool, config);
+  await registerSettingsRoutes(app, pool, config);
+  await registerPresetRoutes(app, pool, config);
+  await registerDraftRoutes(app, pool, config);
+
+  return app;
+}
