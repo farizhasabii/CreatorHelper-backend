@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../config.js';
 import type { DbPool } from '../db.js';
 import type { StorageAdapter } from '../storage/storage.js';
+import { processDueReminders } from '../worker/reminders.js';
 import { PublishWorker } from '../worker/worker.js';
 
 const MAX_JOBS_PER_TICK = 5;
@@ -46,7 +47,12 @@ export async function registerWorkerRoutes(
       processed += 1;
     }
 
-    return reply.send({ ok: true, processed });
+    let remindersSent = 0;
+    if (!workerOverride) {
+      remindersSent = await processDueReminders(pool, config).catch(() => 0);
+    }
+
+    return reply.send({ ok: true, processed, remindersSent });
   };
 
   app.post('/api/v1/worker/run', handler);

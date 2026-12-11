@@ -79,7 +79,7 @@ test('POST /api/v1/worker/run requires WORKER_CRON_SECRET and drains queued jobs
       headers: { authorization: 'Bearer super-secret-cron-token-123456' },
     });
     assert.equal(ok.statusCode, 200);
-    assert.deepEqual(ok.json(), { ok: true, processed: 2 });
+    assert.deepEqual(ok.json(), { ok: true, processed: 2, remindersSent: 0 });
   } finally {
     await app.close();
   }

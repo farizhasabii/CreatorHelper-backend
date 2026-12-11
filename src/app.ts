@@ -10,6 +10,7 @@ import { registerDraftRoutes } from './routes/drafts.js';
 import { registerInsightsRoutes } from './routes/insights.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerOptimizeRoutes } from './routes/optimize.js';
+import { registerPlannerRoutes } from './routes/planner.js';
 import { registerPostRoutes } from './routes/posts.js';
 import { registerPresetRoutes } from './routes/presets.js';
 import { registerSettingsRoutes } from './routes/settings.js';
@@ -97,6 +98,7 @@ export async function buildApp(
   await registerSettingsRoutes(app, pool, config);
   await registerPresetRoutes(app, pool, config);
   await registerDraftRoutes(app, pool, config);
+  await registerPlannerRoutes(app, pool, config);
   await registerWorkerRoutes(app, pool, config, storage);
 
   return app;

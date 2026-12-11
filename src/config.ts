@@ -65,6 +65,10 @@ const envSchema = z.object({
     .transform((v) => v !== 'false' && v !== '0'),
   WORKER_POLL_MS: z.coerce.number().int().min(500).max(60_000).default(3000),
   WORKER_CRON_SECRET: optionalNonEmpty,
+
+  VAPID_PUBLIC_KEY: optionalNonEmpty,
+  VAPID_PRIVATE_KEY: optionalNonEmpty,
+  VAPID_SUBJECT: z.string().default('mailto:admin@shortspublisher.local'),
 });
 
 export interface AppConfig {
@@ -98,6 +102,9 @@ export interface AppConfig {
   workerEnabled: boolean;
   workerPollMs: number;
   workerCronSecret?: string;
+  vapidPublicKey?: string;
+  vapidPrivateKey?: string;
+  vapidSubject?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -148,5 +155,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     workerEnabled: d.WORKER_ENABLED,
     workerPollMs: d.WORKER_POLL_MS,
     workerCronSecret: d.WORKER_CRON_SECRET,
+    vapidPublicKey: d.VAPID_PUBLIC_KEY,
+    vapidPrivateKey: d.VAPID_PRIVATE_KEY,
+    vapidSubject: d.VAPID_SUBJECT,
   };
 }
