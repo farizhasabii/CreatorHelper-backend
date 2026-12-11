@@ -2,6 +2,11 @@ import type { AppConfig } from '../config.js';
 import { decryptSecret, encryptSecret } from '../crypto.js';
 import type { DbPool } from '../db.js';
 import {
+  mapPublishProviderToOAuthApp,
+  resolveOAuthCredentials,
+  withOAuthCredentials,
+} from '../oauth/credentials.js';
+import {
   isTokenExpiringSoon,
   refreshProviderToken,
   type RefreshedTokenResult,
@@ -21,6 +26,7 @@ const MAX_ATTEMPTS = 3;
 interface ClaimedJobRow {
   target_id: string;
   post_id: string;
+  user_id: string;
   provider: PublishProvider;
   optimized_title: string;
   optimized_description: string;
@@ -174,6 +180,7 @@ export class PublishWorker {
       `SELECT
          pt.id AS target_id,
          pt.post_id,
+         p.user_id,
          pt.provider,
          pt.optimized_title,
          pt.optimized_description,
@@ -234,11 +241,26 @@ export class PublishWorker {
         ? decryptSecret(job.refresh_token_enc, this.config.tokenEncryptionKey)
         : null;
 
+      const oauthAppProvider = mapPublishProviderToOAuthApp(job.provider);
+      const oauthCreds = job.user_id
+        ? await resolveOAuthCredentials(
+            this.pool,
+            this.config,
+            job.user_id,
+            oauthAppProvider
+          )
+        : null;
+      const scopedConfig = withOAuthCredentials(
+        this.config,
+        oauthAppProvider,
+        oauthCreds
+      );
+
       if (isTokenExpiringSoon(job.token_expires_at) && refreshToken) {
         try {
           const refreshed = await this.refreshTokenFn(
             job.provider,
-            this.config,
+            scopedConfig,
             refreshToken
           );
           if (refreshed) {
@@ -276,7 +298,7 @@ export class PublishWorker {
 
       const publisher = this.publishers[job.provider];
       const result = await publisher({
-        config: this.config,
+        config: scopedConfig,
         storage: this.storage,
         storageKey: job.storage_key,
         mimeType: job.mime_type,

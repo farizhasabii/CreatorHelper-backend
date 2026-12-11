@@ -14,6 +14,11 @@ import {
   fetchPlatformVideoInsights,
   type VideoInsightSnapshot,
 } from '../insights/fetchers.js';
+import {
+  mapPublishProviderToOAuthApp,
+  resolveOAuthCredentials,
+  withOAuthCredentials,
+} from '../oauth/credentials.js';
 import { isTokenExpiringSoon, refreshProviderToken } from '../oauth/refresh.js';
 import { SUPPORTED_PLATFORMS } from '../optimizer/optimizer.js';
 import type { PublishProvider } from '../publishers/types.js';
@@ -329,9 +334,21 @@ export async function registerInsightsRoutes(
             : null;
 
           if (isTokenExpiringSoon(row.token_expires_at) && refreshToken) {
+            const oauthProvider = mapPublishProviderToOAuthApp(row.provider);
+            const oauthCreds = await resolveOAuthCredentials(
+              pool,
+              config,
+              userId,
+              oauthProvider
+            );
+            const scopedConfig = withOAuthCredentials(
+              config,
+              oauthProvider,
+              oauthCreds
+            );
             const refreshed = await refreshProviderToken(
               row.provider,
-              config,
+              scopedConfig,
               refreshToken
             );
             if (refreshed) {

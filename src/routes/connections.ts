@@ -11,21 +11,23 @@ import {
 } from '../crypto.js';
 import type { DbPool } from '../db.js';
 import {
+  listOAuthAppStatuses,
+  resolveOAuthCredentials,
+  withOAuthCredentials,
+} from '../oauth/credentials.js';
+import {
   buildMetaAuthUrl,
   exchangeMetaCodeAndFetchAccounts,
-  isMetaConfigured,
   type MetaPendingSelectionPayload,
 } from '../oauth/meta.js';
 import {
   buildTikTokAuthUrl,
   exchangeTikTokCode,
   fetchTikTokCreatorInfo,
-  isTikTokConfigured,
 } from '../oauth/tiktok.js';
 import {
   buildYouTubeAuthUrl,
   exchangeYouTubeCode,
-  isYouTubeConfigured,
 } from '../oauth/youtube.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
@@ -50,6 +52,23 @@ const metaSelectBodySchema = z.object({
   pageId: z.string().min(1),
   connectFacebook: z.boolean().default(true),
   connectInstagram: z.boolean().default(true),
+});
+
+const oauthAppUpsertSchema = z.object({
+  clientId: z
+    .string()
+    .trim()
+    .min(4, 'Client ID / App ID is required')
+    .max(256)
+    .refine((v) => !/\s/.test(v), 'Client ID must not contain whitespace'),
+  clientSecret: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined))
+    .refine(
+      (v) => v === undefined || (v.length >= 6 && v.length <= 256 && !/\s/.test(v)),
+      'Client Secret must be 6–256 characters with no whitespace'
+    ),
 });
 
 interface SocialAccountRow {
@@ -104,23 +123,99 @@ export async function registerConnectionRoutes(
     { preHandler: [requireAuth] },
     async (req, reply) => {
       const userId = req.authUser!.id;
-      const res = await pool.query<SocialAccountRow>(
-        `SELECT id, provider, external_account_id, account_name, avatar_url,
-                token_expires_at, scopes, status, updated_at
-         FROM social_accounts
-         WHERE user_id = $1 AND status <> 'disconnected'
-         ORDER BY provider ASC, updated_at DESC`,
-        [userId]
-      );
+      const [providers, res] = await Promise.all([
+        listOAuthAppStatuses(pool, config, userId),
+        pool.query<SocialAccountRow>(
+          `SELECT id, provider, external_account_id, account_name, avatar_url,
+                  token_expires_at, scopes, status, updated_at
+           FROM social_accounts
+           WHERE user_id = $1 AND status <> 'disconnected'
+           ORDER BY provider ASC, updated_at DESC`,
+          [userId]
+        ),
+      ]);
 
       return reply.send({
-        providers: {
-          youtube: { configured: isYouTubeConfigured(config) },
-          meta: { configured: isMetaConfigured(config) },
-          tiktok: { configured: isTikTokConfigured(config) },
-        },
+        providers,
         accounts: res.rows.map(serializeAccount),
       });
+    }
+  );
+
+  app.put(
+    '/api/v1/connections/oauth-apps/:provider',
+    { preHandler: [requireCsrf, requireAuth] },
+    async (req, reply) => {
+      const paramParsed = providerParamSchema.safeParse(req.params);
+      if (!paramParsed.success) {
+        return reply.code(400).send({ error: 'Unsupported OAuth provider' });
+      }
+      const bodyParsed = oauthAppUpsertSchema.safeParse(req.body);
+      if (!bodyParsed.success) {
+        return reply.code(400).send({
+          error:
+            bodyParsed.error.issues[0]?.message ??
+            'Invalid OAuth app credentials',
+        });
+      }
+
+      const { provider } = paramParsed.data;
+      const { clientId, clientSecret } = bodyParsed.data;
+      const userId = req.authUser!.id;
+
+      if (!clientSecret) {
+        // Allow updating clientId alone only if an encrypted secret is already saved
+        const existing = await pool.query<{ client_id: string }>(
+          `SELECT client_id FROM user_oauth_apps WHERE user_id = $1 AND provider = $2 LIMIT 1`,
+          [userId, provider]
+        );
+        if (existing.rows.length === 0) {
+          return reply.code(400).send({
+            error: 'Client Secret / App Secret is required for first-time setup',
+          });
+        }
+        await pool.query(
+          `UPDATE user_oauth_apps
+           SET client_id = $3, updated_at = now()
+           WHERE user_id = $1 AND provider = $2`,
+          [userId, provider, clientId]
+        );
+      } else {
+        const secretEnc = encryptSecret(clientSecret, config.tokenEncryptionKey);
+        const secretLast4 = clientSecret.slice(-4);
+        await pool.query(
+          `INSERT INTO user_oauth_apps (user_id, provider, client_id, client_secret_enc, secret_last4, updated_at)
+           VALUES ($1, $2, $3, $4, $5, now())
+           ON CONFLICT (user_id, provider)
+           DO UPDATE SET
+             client_id = EXCLUDED.client_id,
+             client_secret_enc = EXCLUDED.client_secret_enc,
+             secret_last4 = EXCLUDED.secret_last4,
+             updated_at = now()`,
+          [userId, provider, clientId, secretEnc, secretLast4]
+        );
+      }
+
+      const providers = await listOAuthAppStatuses(pool, config, userId);
+      return reply.send({ ok: true, providers });
+    }
+  );
+
+  app.delete(
+    '/api/v1/connections/oauth-apps/:provider',
+    { preHandler: [requireCsrf, requireAuth] },
+    async (req, reply) => {
+      const paramParsed = providerParamSchema.safeParse(req.params);
+      if (!paramParsed.success) {
+        return reply.code(400).send({ error: 'Unsupported OAuth provider' });
+      }
+      const userId = req.authUser!.id;
+      await pool.query(
+        'DELETE FROM user_oauth_apps WHERE user_id = $1 AND provider = $2',
+        [userId, paramParsed.data.provider]
+      );
+      const providers = await listOAuthAppStatuses(pool, config, userId);
+      return reply.send({ ok: true, providers });
     }
   );
 
@@ -136,25 +231,14 @@ export async function registerConnectionRoutes(
       const { provider } = parsed.data;
       const userId = req.authUser!.id;
 
-      if (provider === 'youtube' && !isYouTubeConfigured(config)) {
+      const creds = await resolveOAuthCredentials(pool, config, userId, provider);
+      if (!creds) {
         return reply.code(503).send({
-          error:
-            'YouTube OAuth is not configured. Set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET in backend .env.',
-        });
-      }
-      if (provider === 'meta' && !isMetaConfigured(config)) {
-        return reply.code(503).send({
-          error:
-            'Meta OAuth is not configured. Set META_APP_ID and META_APP_SECRET in backend .env.',
-        });
-      }
-      if (provider === 'tiktok' && !isTikTokConfigured(config)) {
-        return reply.code(503).send({
-          error:
-            'TikTok OAuth is not configured. Set TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in backend .env.',
+          error: `${provider.toUpperCase()} OAuth app keys are not configured yet. Click Configure Keys to add your Client ID & Secret.`,
         });
       }
 
+      const scopedConfig = withOAuthCredentials(config, provider, creds);
       const state = generateRandomToken(32);
       const stateHash = sha256(state);
       const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS);
@@ -165,13 +249,13 @@ export async function registerConnectionRoutes(
       if (provider === 'youtube') {
         const pkce = generatePkcePair();
         codeVerifierEnc = encryptSecret(pkce.verifier, config.tokenEncryptionKey);
-        authUrl = buildYouTubeAuthUrl(config, state, pkce.challenge);
+        authUrl = buildYouTubeAuthUrl(scopedConfig, state, pkce.challenge);
       } else if (provider === 'tiktok') {
         const pkce = generatePkcePair();
         codeVerifierEnc = encryptSecret(pkce.verifier, config.tokenEncryptionKey);
-        authUrl = buildTikTokAuthUrl(config, state, pkce.challenge);
+        authUrl = buildTikTokAuthUrl(scopedConfig, state, pkce.challenge);
       } else {
-        authUrl = buildMetaAuthUrl(config, state);
+        authUrl = buildMetaAuthUrl(scopedConfig, state);
       }
 
       await pool.query(
@@ -234,6 +318,12 @@ export async function registerConnectionRoutes(
       }
 
       try {
+        const creds = await resolveOAuthCredentials(pool, config, userId, provider);
+        if (!creds) {
+          throw new Error(`Missing OAuth credentials for ${provider}`);
+        }
+        const scopedConfig = withOAuthCredentials(config, provider, creds);
+
         if (provider === 'youtube') {
           if (!stateRow.code_verifier_enc) {
             throw new Error('Missing PKCE verifier');
@@ -242,7 +332,11 @@ export async function registerConnectionRoutes(
             stateRow.code_verifier_enc,
             config.tokenEncryptionKey
           );
-          const account = await exchangeYouTubeCode(config, code, codeVerifier);
+          const account = await exchangeYouTubeCode(
+            scopedConfig,
+            code,
+            codeVerifier
+          );
 
           const accessEnc = encryptSecret(
             account.accessToken,
@@ -295,7 +389,11 @@ export async function registerConnectionRoutes(
             stateRow.code_verifier_enc,
             config.tokenEncryptionKey
           );
-          const account = await exchangeTikTokCode(config, code, codeVerifier);
+          const account = await exchangeTikTokCode(
+            scopedConfig,
+            code,
+            codeVerifier
+          );
 
           const accessEnc = encryptSecret(
             account.accessToken,
@@ -341,7 +439,7 @@ export async function registerConnectionRoutes(
         }
 
         // Meta OAuth: store candidate Facebook Pages & IG accounts encrypted server-side
-        const payload = await exchangeMetaCodeAndFetchAccounts(config, code);
+        const payload = await exchangeMetaCodeAndFetchAccounts(scopedConfig, code);
         if (payload.pages.length === 0) {
           return reply.redirect(
             redirectToConnections(config, { error: 'meta_no_pages' })
