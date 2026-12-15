@@ -555,18 +555,32 @@ export async function registerInsightsRoutes(
         });
       }
 
-      const analysis = await analyzePerformanceWithGemini(
-        activeApiKey,
-        activeModel,
-        groups
-      );
-      return reply.send({
-        mode: 'gemini',
-        keySource,
-        model: activeModel,
-        postId: targetPostId ?? null,
-        analysis,
-      });
+      try {
+        const analysis = await analyzePerformanceWithGemini(
+          activeApiKey,
+          activeModel,
+          groups
+        );
+        return reply.send({
+          mode: 'gemini',
+          keySource,
+          model: activeModel,
+          postId: targetPostId ?? null,
+          analysis,
+        });
+      } catch (err) {
+        const cleaned = sanitizeErrorMessage(err).replaceAll(
+          activeApiKey,
+          '[REDACTED]'
+        );
+        req.log.error(
+          { err: cleaned, model: activeModel, keySource },
+          'Gemini performance analysis failed'
+        );
+        return reply.code(502).send({
+          error: `Gemini analysis failed (${activeModel}): ${cleaned}`,
+        });
+      }
     }
   );
 }

@@ -47,8 +47,36 @@ const PLATFORM_LIMITS: Record<
   },
 };
 
+function normalizePlatformName(raw: string): Platform | null {
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes('youtube')) return 'youtube';
+  if (lower.includes('instagram')) return 'instagram';
+  if (lower.includes('facebook')) return 'facebook';
+  if (lower.includes('tiktok')) return 'tiktok';
+  return null;
+}
+
+function parseGeminiJson(text: string): unknown {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  return JSON.parse(cleaned);
+}
+
 const rawItemSchema = z.object({
-  platform: z.enum(SUPPORTED_PLATFORMS),
+  platform: z.string().transform((val, ctx) => {
+    const normalized = normalizePlatformName(val);
+    if (!normalized) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Unsupported platform: ${val}`,
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  }),
   title: z.string().min(1),
   hashtags: z.array(z.string()).default([]),
   tags: z.array(z.string()).default([]),
@@ -296,7 +324,10 @@ export class MultiPlatformOptimizer {
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  platform: { type: Type.STRING },
+                  platform: {
+                    type: Type.STRING,
+                    enum: [...SUPPORTED_PLATFORMS],
+                  },
                   title: { type: Type.STRING },
                   hashtags: { type: Type.ARRAY, items: { type: Type.STRING } },
                   tags: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -315,7 +346,7 @@ export class MultiPlatformOptimizer {
       throw new Error('Gemini returned an empty response');
     }
 
-    const parsed = rawMultiSchema.safeParse(JSON.parse(response.text));
+    const parsed = rawMultiSchema.safeParse(parseGeminiJson(response.text));
     if (!parsed.success) {
       throw new Error('Gemini returned invalid optimization payload');
     }

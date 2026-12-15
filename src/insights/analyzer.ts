@@ -249,7 +249,12 @@ export async function analyzePerformanceWithGemini(
     throw new Error('Gemini returned an empty analysis');
   }
 
-  const parsed = analysisSchema.safeParse(JSON.parse(response.text));
+  const cleanedJson = response.text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  const parsed = analysisSchema.safeParse(JSON.parse(cleanedJson));
   if (!parsed.success) {
     throw new Error('Gemini returned invalid analysis format');
   }

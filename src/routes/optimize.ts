@@ -14,6 +14,7 @@ import {
   fetchYouTubeTrendsWithToken,
   type TrendSample,
 } from '../optimizer/trends.js';
+import { sanitizeErrorMessage } from '../worker/worker.js';
 
 const optimizeBodySchema = z.object({
   baseDescription: z.string().max(4500).default(''),
@@ -130,21 +131,35 @@ export async function registerOptimizeRoutes(
         });
       }
 
-      const optimizer = new MultiPlatformOptimizer(activeApiKey, activeModel);
-      const results = await optimizer.optimize(
-        baseDescription,
-        uniquePlatforms,
-        trends
-      );
+      try {
+        const optimizer = new MultiPlatformOptimizer(activeApiKey, activeModel);
+        const results = await optimizer.optimize(
+          baseDescription,
+          uniquePlatforms,
+          trends
+        );
 
-      return reply.send({
-        mode: 'gemini',
-        keySource,
-        model: activeModel,
-        trendQuery,
-        trendsCount: trends.length,
-        results,
-      });
+        return reply.send({
+          mode: 'gemini',
+          keySource,
+          model: activeModel,
+          trendQuery,
+          trendsCount: trends.length,
+          results,
+        });
+      } catch (err) {
+        const cleaned = sanitizeErrorMessage(err).replaceAll(
+          activeApiKey,
+          '[REDACTED]'
+        );
+        req.log.error(
+          { err: cleaned, model: activeModel, keySource },
+          'Gemini optimization failed'
+        );
+        return reply.code(502).send({
+          error: `Gemini optimization failed (${activeModel}): ${cleaned}`,
+        });
+      }
     }
   );
 }
