@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -64,6 +65,7 @@ export interface StorageAdapter {
   ): Promise<string>;
   getReadStream(storageKey: string): Promise<Readable>;
   delete(storageKey: string): Promise<void>;
+  checkHealth?(): Promise<{ ok: boolean; code?: string }>;
 }
 
 export function resolveSafeLocalPath(rootDir: string, storageKey: string): string {
@@ -270,6 +272,26 @@ export class S3StorageAdapter implements StorageAdapter {
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: storageKey })
     );
+  }
+
+  async checkHealth(): Promise<{ ok: boolean; code?: string }> {
+    try {
+      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      return { ok: true };
+    } catch (err) {
+      const e = err as {
+        name?: string;
+        Code?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      const code =
+        e.Code ||
+        e.name ||
+        (e.$metadata?.httpStatusCode
+          ? `HTTP_${e.$metadata.httpStatusCode}`
+          : 'S3_ERROR');
+      return { ok: false, code };
+    }
   }
 }
 

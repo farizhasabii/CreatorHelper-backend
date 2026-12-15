@@ -50,7 +50,7 @@ const envSchema = z.object({
     .default(500 * 1024 * 1024),
 
   S3_BUCKET: optionalNonEmpty,
-  S3_REGION: z.string().min(1).default('auto'),
+  S3_REGION: z.string().trim().min(1).default('auto'),
   S3_ENDPOINT: optionalNonEmpty,
   S3_ACCESS_KEY_ID: optionalNonEmpty,
   S3_SECRET_ACCESS_KEY: optionalNonEmpty,

@@ -70,9 +70,25 @@ export async function buildApp(
     return reply.code(statusCode).send({ error: message });
   });
 
+  const storage = storageOverride ?? createStorageAdapter(config);
+
   app.get('/api/v1/health', async (req, reply) => {
     try {
       await pool.query('SELECT 1');
+      const query = req.query as { check?: string };
+      if (query?.check === 'storage') {
+        const storageCheck = storage.checkHealth
+          ? await storage.checkHealth()
+          : { ok: true };
+        return reply.send({
+          ok: true,
+          db: 'connected',
+          storageDriver: storage.driver,
+          s3Region: config.s3Region,
+          storageOk: storageCheck.ok,
+          ...(storageCheck.code ? { storageErrorCode: storageCheck.code } : {}),
+        });
+      }
       return reply.send({ ok: true, db: 'connected' });
     } catch (err) {
       req.log.error({ err }, 'Health DB check failed');
@@ -86,8 +102,6 @@ export async function buildApp(
       return reply.code(503).send({ ok: false, db: 'disconnected', code });
     }
   });
-
-  const storage = storageOverride ?? createStorageAdapter(config);
 
   await registerAuthRoutes(app, pool, config);
   await registerConnectionRoutes(app, pool, config);
