@@ -38,7 +38,7 @@ const envSchema = z.object({
   TIKTOK_CLIENT_SECRET: optionalNonEmpty,
 
   GEMINI_API_KEY: optionalNonEmpty,
-  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
 
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   LOCAL_UPLOAD_DIR: z.string().min(1).default('./uploads'),

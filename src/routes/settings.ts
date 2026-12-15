@@ -8,7 +8,8 @@ import type { DbPool } from '../db.js';
 import { sanitizeErrorMessage } from '../worker/worker.js';
 
 export const RECOMMENDED_GEMINI_MODELS = [
-  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.5-pro',
 ] as const;
