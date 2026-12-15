@@ -35,6 +35,21 @@ const channelResponseSchema = z.object({
     .default([]),
 });
 
+export type YouTubeOAuthErrorCode =
+  | 'youtube_token_failed'
+  | 'youtube_api_disabled'
+  | 'youtube_no_channel';
+
+export class YouTubeOAuthError extends Error {
+  readonly code: YouTubeOAuthErrorCode;
+
+  constructor(code: YouTubeOAuthErrorCode, message: string) {
+    super(message);
+    this.name = 'YouTubeOAuthError';
+    this.code = code;
+  }
+}
+
 export interface YouTubeOAuthAccount {
   externalAccountId: string;
   accountName: string;
@@ -102,7 +117,10 @@ export async function exchangeYouTubeCode(
   });
 
   if (!tokenRes.ok) {
-    throw new Error(`Google token exchange failed (${tokenRes.status})`);
+    throw new YouTubeOAuthError(
+      'youtube_token_failed',
+      `Google token exchange failed (${tokenRes.status})`
+    );
   }
 
   const tokenParsed = tokenResponseSchema.safeParse(await tokenRes.json());
@@ -124,12 +142,21 @@ export async function exchangeYouTubeCode(
   );
 
   if (!channelRes.ok) {
+    if (channelRes.status === 403) {
+      throw new YouTubeOAuthError(
+        'youtube_api_disabled',
+        'YouTube Data API v3 returned 403 (API disabled or insufficient scope)'
+      );
+    }
     throw new Error(`YouTube channel lookup failed (${channelRes.status})`);
   }
 
   const channelParsed = channelResponseSchema.safeParse(await channelRes.json());
   if (!channelParsed.success || channelParsed.data.items.length === 0) {
-    throw new Error('No YouTube channel found on this Google account');
+    throw new YouTubeOAuthError(
+      'youtube_no_channel',
+      'No YouTube channel found on this Google account'
+    );
   }
 
   const channel = channelParsed.data.items[0]!;

@@ -28,6 +28,7 @@ import {
 import {
   buildYouTubeAuthUrl,
   exchangeYouTubeCode,
+  YouTubeOAuthError,
 } from '../oauth/youtube.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
@@ -464,8 +465,12 @@ export async function registerConnectionRoutes(
         );
       } catch (err) {
         req.log.error({ err, provider }, 'OAuth callback exchange failed');
+        const errorCode =
+          err instanceof YouTubeOAuthError
+            ? err.code
+            : `${provider}_exchange_failed`;
         return reply.redirect(
-          redirectToConnections(config, { error: `${provider}_exchange_failed` })
+          redirectToConnections(config, { error: errorCode })
         );
       }
     }
