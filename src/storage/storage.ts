@@ -203,6 +203,8 @@ export class S3StorageAdapter implements StorageAdapter {
       region: config.s3Region,
       endpoint: config.s3Endpoint,
       forcePathStyle: config.s3ForcePathStyle,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials: {
         accessKeyId: config.s3AccessKeyId,
         secretAccessKey: config.s3SecretAccessKey,
@@ -220,7 +222,6 @@ export class S3StorageAdapter implements StorageAdapter {
       Bucket: this.bucket,
       Key: params.storageKey,
       ContentType: params.mimeType,
-      ContentLength: params.sizeBytes,
     });
     const uploadUrl = await getSignedUrl(this.client, cmd, { expiresIn: 900 });
     return {
