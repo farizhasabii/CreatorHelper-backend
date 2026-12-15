@@ -296,6 +296,21 @@ function buildMultiPlatformPrompt(
   ].join('\n');
 }
 
+const TRANSIENT_FALLBACK_MODELS = [
+  'gemini-3.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
+] as const;
+
+function isTransientHighDemandError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /503|UNAVAILABLE|high demand|overloaded/i.test(msg);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export class MultiPlatformOptimizer {
   private readonly ai: GoogleGenAI;
   private readonly model: string;
@@ -305,14 +320,13 @@ export class MultiPlatformOptimizer {
     this.model = model;
   }
 
-  async optimize(
-    baseDescription: string,
-    platforms: Platform[],
-    trends: TrendSample[]
-  ): Promise<Record<Platform, PlatformOptimization>> {
+  private async generateWithModel(
+    model: string,
+    prompt: string
+  ): Promise<string> {
     const response = await this.ai.models.generateContent({
-      model: this.model,
-      contents: buildMultiPlatformPrompt(baseDescription, platforms, trends),
+      model,
+      contents: prompt,
       config: {
         temperature: 0.5,
         responseMimeType: 'application/json',
@@ -345,8 +359,47 @@ export class MultiPlatformOptimizer {
     if (!response.text) {
       throw new Error('Gemini returned an empty response');
     }
+    return response.text;
+  }
 
-    const parsed = rawMultiSchema.safeParse(parseGeminiJson(response.text));
+  async optimize(
+    baseDescription: string,
+    platforms: Platform[],
+    trends: TrendSample[]
+  ): Promise<Record<Platform, PlatformOptimization>> {
+    const prompt = buildMultiPlatformPrompt(baseDescription, platforms, trends);
+    let responseText: string | null = null;
+    let firstError: unknown;
+
+    try {
+      responseText = await this.generateWithModel(this.model, prompt);
+    } catch (err) {
+      firstError = err;
+      if (!isTransientHighDemandError(err)) {
+        throw err;
+      }
+
+      // Retry primary once after a brief pause, then try alternate Flash models on 503 spikes
+      await sleep(800);
+      const retryQueue = [
+        this.model,
+        ...TRANSIENT_FALLBACK_MODELS.filter((m) => m !== this.model),
+      ];
+      for (const candidate of retryQueue) {
+        try {
+          responseText = await this.generateWithModel(candidate, prompt);
+          break;
+        } catch {
+          // Try next candidate
+        }
+      }
+    }
+
+    if (!responseText) {
+      throw firstError ?? new Error('Gemini returned an empty response');
+    }
+
+    const parsed = rawMultiSchema.safeParse(parseGeminiJson(responseText));
     if (!parsed.success) {
       throw new Error('Gemini returned invalid optimization payload');
     }
