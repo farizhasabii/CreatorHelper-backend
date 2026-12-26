@@ -87,6 +87,17 @@ export function normalizeDirectVideoUrl(rawUrl: string): URL {
     parsed.searchParams.set('dl', '1');
   }
 
+  // Convert public Google Drive share links to direct download links automatically
+  if (host === 'drive.google.com') {
+    const fileMatch = parsed.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{10,})/);
+    const driveId = fileMatch?.[1] ?? parsed.searchParams.get('id');
+    if (driveId && /^[A-Za-z0-9_-]{10,}$/.test(driveId)) {
+      return new URL(
+        `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t`
+      );
+    }
+  }
+
   return parsed;
 }
 

@@ -59,6 +59,13 @@ test('SSRF guards block private IPs, HTTP, credentials, and DNS rebinding', asyn
   const dropbox = normalizeDirectVideoUrl('https://www.dropbox.com/s/abc/clip.mp4?dl=0');
   assert.equal(dropbox.searchParams.get('dl'), '1');
 
+  const gdrive = normalizeDirectVideoUrl(
+    'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view?usp=sharing'
+  );
+  assert.equal(gdrive.hostname, 'drive.usercontent.google.com');
+  assert.equal(gdrive.searchParams.get('id'), '1AbCdEfGhIjKlMnOpQrStUvWx');
+  assert.equal(gdrive.searchParams.get('confirm'), 't');
+
   await assert.rejects(
     () =>
       assertSafePublicUrl(new URL('https://evil.example.com/a.mp4'), async () => [
