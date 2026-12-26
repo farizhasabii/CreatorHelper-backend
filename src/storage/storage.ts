@@ -8,7 +8,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -57,6 +57,11 @@ export interface StorageAdapter {
     storageKey: string,
     stream: Readable,
     maxBytes: number
+  ): Promise<number>;
+  uploadBuffer(
+    storageKey: string,
+    buffer: Buffer,
+    mimeType: string
   ): Promise<number>;
   exists(storageKey: string): Promise<{ exists: boolean; sizeBytes?: number }>;
   getPresignedReadUrl(
@@ -155,6 +160,27 @@ export class LocalStorageAdapter implements StorageAdapter {
     }
   }
 
+  async uploadBuffer(
+    storageKey: string,
+    buffer: Buffer,
+    _mimeType: string
+  ): Promise<number> {
+    if (!isValidMp4OrMovHeader(buffer)) {
+      throw new Error('Invalid video file header (expected MP4 or MOV ftyp atom)');
+    }
+    const targetPath = resolveSafeLocalPath(this.rootDir, storageKey);
+    await mkdir(path.dirname(targetPath), { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await writeFile(tmpPath, buffer);
+      await rename(tmpPath, targetPath);
+      return buffer.length;
+    } catch (error) {
+      await rm(tmpPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
   async exists(
     storageKey: string
   ): Promise<{ exists: boolean; sizeBytes?: number }> {
@@ -232,6 +258,22 @@ export class S3StorageAdapter implements StorageAdapter {
         'Content-Type': params.mimeType,
       },
     };
+  }
+
+  async uploadBuffer(
+    storageKey: string,
+    buffer: Buffer,
+    mimeType: string
+  ): Promise<number> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: storageKey,
+        Body: buffer,
+        ContentType: mimeType,
+      })
+    );
+    return buffer.length;
   }
 
   async exists(
