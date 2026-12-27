@@ -32,6 +32,15 @@ const metaTokenSchema = z.object({
   expires_in: z.number().int().positive().optional(),
 });
 
+const igAccountNodeSchema = z
+  .object({
+    id: z.string().min(1),
+    username: z.string().nullish(),
+    name: z.string().nullish(),
+    profile_picture_url: z.string().nullish(),
+  })
+  .nullish();
+
 const metaPagesResponseSchema = z.object({
   data: z
     .array(
@@ -44,14 +53,8 @@ const metaPagesResponseSchema = z.object({
             data: z.object({ url: z.string().nullish() }).nullish(),
           })
           .nullish(),
-        instagram_business_account: z
-          .object({
-            id: z.string().min(1),
-            username: z.string().nullish(),
-            name: z.string().nullish(),
-            profile_picture_url: z.string().nullish(),
-          })
-          .nullish(),
+        instagram_business_account: igAccountNodeSchema,
+        connected_instagram_account: igAccountNodeSchema,
       })
     )
     .default([]),
@@ -195,7 +198,7 @@ export async function exchangeMetaCodeAndFetchAccounts(
 
   // Step 3: Discover managed Facebook Pages and linked Instagram Business/Creator accounts
   const fields =
-    'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}';
+    'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url},connected_instagram_account{id,username,name,profile_picture_url}';
   const accountsUrl = new URL(
     `https://graph.facebook.com/${config.metaGraphVersion}/me/accounts`
   );
@@ -229,22 +232,22 @@ export async function exchangeMetaCodeAndFetchAccounts(
 
   const pages: MetaPageCandidate[] = pagesParsed.data.data
     .filter((p): p is typeof p & { access_token: string } => Boolean(p.access_token))
-    .map((p) => ({
-      pageId: p.id,
-      pageName: p.name,
-      pageAvatarUrl: p.picture?.data?.url || null,
-      pageAccessToken: p.access_token,
-      instagramAccount: p.instagram_business_account
-        ? {
-            id: p.instagram_business_account.id,
-            username:
-              p.instagram_business_account.username ??
-              p.instagram_business_account.name ??
-              p.instagram_business_account.id,
-            avatarUrl: p.instagram_business_account.profile_picture_url || null,
-          }
-        : null,
-    }));
+    .map((p) => {
+      const ig = p.instagram_business_account ?? p.connected_instagram_account;
+      return {
+        pageId: p.id,
+        pageName: p.name,
+        pageAvatarUrl: p.picture?.data?.url || null,
+        pageAccessToken: p.access_token,
+        instagramAccount: ig
+          ? {
+              id: ig.id,
+              username: ig.username ?? ig.name ?? ig.id,
+              avatarUrl: ig.profile_picture_url || null,
+            }
+          : null,
+      };
+    });
 
   return {
     userAccessToken: longUserToken,
