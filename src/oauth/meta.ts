@@ -11,33 +11,70 @@ export const META_OAUTH_SCOPES = [
   'read_insights',
 ];
 
+export type MetaOAuthErrorCode =
+  | 'meta_secret_invalid'
+  | 'meta_redirect_mismatch'
+  | 'meta_token_failed'
+  | 'meta_accounts_failed';
+
+export class MetaOAuthError extends Error {
+  readonly code: MetaOAuthErrorCode;
+
+  constructor(code: MetaOAuthErrorCode, message: string) {
+    super(message);
+    this.name = 'MetaOAuthError';
+    this.code = code;
+  }
+}
+
 const metaTokenSchema = z.object({
   access_token: z.string().min(1),
   expires_in: z.number().int().positive().optional(),
 });
 
 const metaPagesResponseSchema = z.object({
-  data: z.array(
-    z.object({
-      id: z.string().min(1),
-      name: z.string().min(1),
-      access_token: z.string().min(1),
-      picture: z
-        .object({
-          data: z.object({ url: z.string().url().optional() }).optional(),
-        })
-        .optional(),
-      instagram_business_account: z
-        .object({
-          id: z.string().min(1),
-          username: z.string().optional(),
-          name: z.string().optional(),
-          profile_picture_url: z.string().url().optional(),
-        })
-        .optional(),
-    })
-  ),
+  data: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        access_token: z.string().min(1).nullish(),
+        picture: z
+          .object({
+            data: z.object({ url: z.string().nullish() }).nullish(),
+          })
+          .nullish(),
+        instagram_business_account: z
+          .object({
+            id: z.string().min(1),
+            username: z.string().nullish(),
+            name: z.string().nullish(),
+            profile_picture_url: z.string().nullish(),
+          })
+          .nullish(),
+      })
+    )
+    .default([]),
 });
+
+function classifyMetaTokenError(rawBody: string, status: number): MetaOAuthError {
+  if (/client\s*secret|invalid.*secret|error validating client/i.test(rawBody)) {
+    return new MetaOAuthError(
+      'meta_secret_invalid',
+      `Meta rejected App Secret (${status})`
+    );
+  }
+  if (/redirect_uri/i.test(rawBody)) {
+    return new MetaOAuthError(
+      'meta_redirect_mismatch',
+      `Meta redirect URI mismatch (${status})`
+    );
+  }
+  return new MetaOAuthError(
+    'meta_token_failed',
+    `Meta code exchange failed (${status})`
+  );
+}
 
 export interface MetaPageCandidate {
   pageId: string;
@@ -108,15 +145,19 @@ export async function exchangeMetaCodeAndFetchAccounts(
     }
   );
   if (!shortRes.ok) {
-    throw new Error(`Meta code exchange failed (${shortRes.status})`);
+    const errText = await shortRes.text().catch(() => '');
+    throw classifyMetaTokenError(errText, shortRes.status);
   }
 
   const shortParsed = metaTokenSchema.safeParse(await shortRes.json());
   if (!shortParsed.success) {
-    throw new Error('Meta returned an unexpected short-lived token response');
+    throw new MetaOAuthError(
+      'meta_token_failed',
+      'Meta returned an unexpected short-lived token response'
+    );
   }
 
-  // Step 2: Upgrade to 60-day long-lived user access token
+  // Step 2: Upgrade to 60-day long-lived user access token (gracefully fall back to short token if exchange is rejected)
   const longBody = new URLSearchParams({
     grant_type: 'fb_exchange_token',
     client_id: config.metaAppId,
@@ -124,28 +165,33 @@ export async function exchangeMetaCodeAndFetchAccounts(
     fb_exchange_token: shortParsed.data.access_token,
   });
 
-  const longRes = await fetchImpl(
-    `https://graph.facebook.com/${config.metaGraphVersion}/oauth/access_token`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: longBody.toString(),
-      signal: AbortSignal.timeout(20_000),
-    }
-  );
-  if (!longRes.ok) {
-    throw new Error(`Meta long-lived token exchange failed (${longRes.status})`);
-  }
-
-  const longParsed = metaTokenSchema.safeParse(await longRes.json());
-  if (!longParsed.success) {
-    throw new Error('Meta returned an unexpected long-lived token response');
-  }
-
-  const longUserToken = longParsed.data.access_token;
-  const expiresAtIso = longParsed.data.expires_in
-    ? new Date(Date.now() + longParsed.data.expires_in * 1000).toISOString()
+  let longUserToken = shortParsed.data.access_token;
+  let expiresAtIso: string | null = shortParsed.data.expires_in
+    ? new Date(Date.now() + shortParsed.data.expires_in * 1000).toISOString()
     : null;
+
+  try {
+    const longRes = await fetchImpl(
+      `https://graph.facebook.com/${config.metaGraphVersion}/oauth/access_token`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: longBody.toString(),
+        signal: AbortSignal.timeout(20_000),
+      }
+    );
+    if (longRes.ok) {
+      const longParsed = metaTokenSchema.safeParse(await longRes.json());
+      if (longParsed.success) {
+        longUserToken = longParsed.data.access_token;
+        expiresAtIso = longParsed.data.expires_in
+          ? new Date(Date.now() + longParsed.data.expires_in * 1000).toISOString()
+          : expiresAtIso;
+      }
+    }
+  } catch {
+    // Keep short-lived token if long-lived upgrade temporarily fails
+  }
 
   // Step 3: Discover managed Facebook Pages and linked Instagram Business/Creator accounts
   const fields =
@@ -165,32 +211,40 @@ export async function exchangeMetaCodeAndFetchAccounts(
     signal: AbortSignal.timeout(20_000),
   });
   if (!accountsRes.ok) {
-    throw new Error(`Meta accounts discovery failed (${accountsRes.status})`);
+    throw new MetaOAuthError(
+      'meta_accounts_failed',
+      `Meta accounts discovery failed (${accountsRes.status})`
+    );
   }
 
   const pagesParsed = metaPagesResponseSchema.safeParse(
     await accountsRes.json()
   );
   if (!pagesParsed.success) {
-    throw new Error('Meta returned an unexpected pages payload');
+    throw new MetaOAuthError(
+      'meta_accounts_failed',
+      'Meta returned an unexpected pages payload'
+    );
   }
 
-  const pages: MetaPageCandidate[] = pagesParsed.data.data.map((p) => ({
-    pageId: p.id,
-    pageName: p.name,
-    pageAvatarUrl: p.picture?.data?.url ?? null,
-    pageAccessToken: p.access_token,
-    instagramAccount: p.instagram_business_account
-      ? {
-          id: p.instagram_business_account.id,
-          username:
-            p.instagram_business_account.username ??
-            p.instagram_business_account.name ??
-            p.instagram_business_account.id,
-          avatarUrl: p.instagram_business_account.profile_picture_url ?? null,
-        }
-      : null,
-  }));
+  const pages: MetaPageCandidate[] = pagesParsed.data.data
+    .filter((p): p is typeof p & { access_token: string } => Boolean(p.access_token))
+    .map((p) => ({
+      pageId: p.id,
+      pageName: p.name,
+      pageAvatarUrl: p.picture?.data?.url || null,
+      pageAccessToken: p.access_token,
+      instagramAccount: p.instagram_business_account
+        ? {
+            id: p.instagram_business_account.id,
+            username:
+              p.instagram_business_account.username ??
+              p.instagram_business_account.name ??
+              p.instagram_business_account.id,
+            avatarUrl: p.instagram_business_account.profile_picture_url || null,
+          }
+        : null,
+    }));
 
   return {
     userAccessToken: longUserToken,

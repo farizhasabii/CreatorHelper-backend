@@ -18,6 +18,7 @@ import {
 import {
   buildMetaAuthUrl,
   exchangeMetaCodeAndFetchAccounts,
+  MetaOAuthError,
   type MetaPendingSelectionPayload,
 } from '../oauth/meta.js';
 import {
@@ -466,7 +467,7 @@ export async function registerConnectionRoutes(
       } catch (err) {
         req.log.error({ err, provider }, 'OAuth callback exchange failed');
         const errorCode =
-          err instanceof YouTubeOAuthError
+          err instanceof YouTubeOAuthError || err instanceof MetaOAuthError
             ? err.code
             : `${provider}_exchange_failed`;
         return reply.redirect(
